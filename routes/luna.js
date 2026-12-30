@@ -9,9 +9,10 @@ const {
 const { safeFileName, buildDxf, exportStep, exportDrawingPdf } = require('../lib/onshape/exports');
 const {
   lunaRequest, lunaGetAll, attachmentExtension, getOptions, getStatuses, getParts, getProjectParts,
-  drawingStatus, forgetDrawingInfo, rememberPart,
+  drawingStatus, forgetDrawingInfo, rememberPart, lunaGet,
 } = require('../lib/luna');
 const { REAM_UNDERSIZE_IN } = require('../lib/dxf');
+const { dxfFileName, dxfInfoFromLuna, isCncTool } = require('../lib/dxf-name');
 const { requireLogin, requirePanel, requireLunaKey, validate } = require('../lib/middleware');
 const { withKeys } = require('../lib/key-lock');
 const schemas = require('../lib/schemas');
@@ -126,7 +127,6 @@ router.get('/api/luna/part-numbers', requireLogin, async (req, res) => {
 const numberLockKey = (projectId, number) => `num:${projectId}:${String(number).trim().toLowerCase()}`;
 
 // Team rule: a part whose machine is CNC (or mill/router, but not a lathe) needs a DXF.
-const isCncTool = (name) => /cnc|mill|router/i.test(name || '') && !/lathe/i.test(name || '');
 
 // For UPDATE FILES on a part that's already in LUNA: its LUNA id, the next
 // revision number, and which kinds of files it has, so the same kinds are
@@ -484,21 +484,42 @@ router.post('/api/luna/parts/:id/attachments', requirePanel,
     return res.status(502).json({ error: err.status ? onshapeErrorMessage(err) : err.message });
   }
 
-  const [dxf, pdf, step] = await Promise.allSettled([
+  // Material, thickness and machine for the DXF's name, from the LUNA part
+  // (what was entered on the panel's card). LUNA calls only, usually none:
+  // the part is in the synced list (a new one is added when it's created).
+  const dxfInfo = !wantDxf ? Promise.resolve(null) : (async () => {
+    const id = Number(lunaPartId);
+    const [parts, options] = await Promise.all([getParts(), getOptions()]);
+    let lunaPart = parts.find((p) => Number(p.id) === id);
+    if (!lunaPart) {
+      const body = await lunaGet(`parts/${id}`);
+      lunaPart = (body && body.data) || body;
+    }
+    return dxfInfoFromLuna(lunaPart, options);
+  })();
+
+  const [dxf, pdf, step, nameInfo] = await Promise.allSettled([
     !wantDxf ? Promise.resolve(null)
       : dxfSides.length && !faceId
         ? Promise.all(dxfSides.map(async (d) => ({ ...(await buildDxf(req, resolved.source, resolved.partId, String(d.faceId))), side: d.side })))
         : buildDxf(req, resolved.source, resolved.partId, faceId),
     drawingId ? exportDrawingPdf(req, ctx, drawingId, `${fileBase} drawing`) : Promise.resolve(null),
     wantStep ? exportStep(req, resolved.source, resolved.partId, fileBase) : Promise.resolve(null),
+    dxfInfo,
   ]);
+  // A LUNA hiccup doesn't stop the DXF: its name says NO-MATERIAL etc.
+  if (nameInfo.status === 'rejected') {
+    console.error('LUNA part lookup for the DXF name failed:', nameInfo.reason);
+    notes.push('Couldn\'t read the material, thickness and machine from LUNA Parts, so the DXF name says NO-MATERIAL / NO-THICKNESS / NO-MACHINE.');
+  }
+  const dxfName = (side) => dxfFileName({ ...(nameInfo.value || {}), partNumber: req.input.partNumber || fileBase, side });
 
   if (!wantDxf) {
     // Not a CNC part: no DXF wanted, so nothing to report.
   } else if (dxf.status === 'fulfilled' && Array.isArray(dxf.value)) {
-    for (const d of dxf.value) files.push({ name: `${fileBase} ${d.side} side.dxf`, type: 'application/dxf', data: d.dxf, kind: 'DXF' });
+    for (const d of dxf.value) files.push({ name: dxfName(d.side), type: 'application/dxf', data: d.dxf, kind: 'DXF' });
   } else if (dxf.status === 'fulfilled') {
-    files.push({ name: `${fileBase}.dxf`, type: 'application/dxf', data: dxf.value.dxf, kind: 'DXF' });
+    files.push({ name: dxfName(), type: 'application/dxf', data: dxf.value.dxf, kind: 'DXF' });
     const reamed = dxf.value.reamed || [];
     if (reamed.length) {
       const sizes = [...new Set(reamed)].map((d) => `${d.toFixed(3)}"`).join(' and ');

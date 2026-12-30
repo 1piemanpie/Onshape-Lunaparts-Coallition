@@ -80,6 +80,7 @@ live only in Render's environment variables.
 | `lib/onshape/exports.js` | 102 | DXF (built locally), STEP and drawing PDF (Onshape translations, polled). |
 | `lib/drawings.js` | 1288 | Plans and makes an Onshape drawing: part analysis, view layout per part type, annotations (dims, hole callouts, ream/tap notes, hex shaft rules), overlap check, Onshape drawing create/modify calls, empty-drawing cleanup. |
 | `lib/detect.js` | 429 | From `bodydetails` only: plate vs pocketed plate vs box tube vs shaft, saw cut length, tube sides with holes. |
+| `lib/dxf-name.js` | 75 | DXF file names for the team's CAM software: `PART_MATERIAL_THICKNESS_MACHINE[_side].dxf`, from the LUNA part (panel input), no Onshape calls. |
 | `lib/dxf.js` | 222 | Builds a DXF from a flat face (outline, holes, pocket layers, ream undersize). |
 | `lib/twins.js` | 224 | Point matching to tell a copy from a true mirror image (or "too symmetric to tell"). |
 | `lib/square-up.js` | 167 | For parts modelled at an angle: works out the rotation and makes a helper assembly tab with the part turned square, so the drawing views line up. |
@@ -149,6 +150,10 @@ should not suggest removing or weakening any of them.
 - **DXF rule:** a DXF is attached only when the Machine name contains CNC, mill
   or router, never lathe (`isCncTool`). A CNC part **always** needs a DXF: a
   failed DXF shows red with ADD DXF (`dxfMissing`).
+- **DXF file names:** `26O-E018_6061-ALUMINUM_0.250in_CNC.dxf` (fields split by
+  `_`; MACHINE is CNC, NOT-CNC or NO-MACHINE; tube sides say `TUBE` and end
+  `_top-side`). Material/thickness/machine come from the LUNA part, i.e. what was
+  entered on the card, never Onshape. The team's CAM software reads these names.
 - **Pocketed plates:** DXF drawn from the flat back side, layer `THROUGH`
   (outline and through holes) and `POCKET_<depth>IN` per depth.
 - **Box tube:** pre-drilled only if the 0.196" hole pattern on 0.5" spacing runs
